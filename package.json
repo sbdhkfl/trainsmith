@@ -1,0 +1,39 @@
+{
+  "name": "trainsmith",
+  "version": "1.0.0",
+  "description": "Distributed LLM training planner: memory breakdown, ZeRO/TP/PP/DP sharding, recompute advice and auto-generated Megatron-style parallel configs.",
+  "type": "module",
+  "bin": {
+    "trainsmith": "bin/trainsmith.js"
+  },
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "node bin/trainsmith.js models"
+  },
+  "keywords": [
+    "megatron-lm",
+    "distributed-training",
+    "zero",
+    "tensor-parallel",
+    "pipeline-parallel",
+    "gpu-memory",
+    "llm-training",
+    "nvidia",
+    "trainsmith"
+  ],
+  "author": "sbdhkfl",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  }
+}

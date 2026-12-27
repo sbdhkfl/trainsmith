@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TrainSmith — distributed LLM training planner</title>
+<style>
+  :root { color-scheme: dark; --bg:#080d10; --card:#0f1a18; --ink:#eafff7; --muted:#8fb3a8; --accent:#76b900; --accent2:#22d3ee; --bad:#f87171; --ok:#34d399; --line:#1f3a32; }
+  * { box-sizing:border-box; }
+  body { margin:0; background: radial-gradient(1000px 650px at 15% -10%, #173a12 0%, var(--bg) 58%); color:var(--ink); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:1080px; margin:0 auto; padding:42px 20px 60px; }
+  .badge { display:inline-block; padding:5px 10px; border:1px solid var(--line); border-radius:999px; color:var(--accent); font-size:12px; letter-spacing:.08em; text-transform:uppercase; }
+  h1 { font-size: clamp(32px, 5vw, 52px); letter-spacing:-.03em; margin:14px 0 10px; line-height:1.05; }
+  h1 span { color:var(--accent); }
+  .sub { color:var(--muted); font-size:17px; max-width:800px; line-height:1.55; }
+  .grid { display:grid; grid-template-columns: 380px 1fr; gap:18px; margin-top:26px; }
+  @media (max-width: 880px) { .grid { grid-template-columns:1fr; } }
+  .card { background:linear-gradient(180deg,rgba(255,255,255,.03),transparent),var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; }
+  label { display:block; color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.08em; margin:12px 0 5px; }
+  select, input[type=number] { width:100%; background:#081210; color:var(--ink); border:1px solid var(--line); border-radius:9px; padding:9px 10px; font-size:14px; }
+  .row { display:flex; gap:10px; } .row > div { flex:1; }
+  .verdict { font-size:24px; font-weight:800; margin:2px 0 8px; } .verdict.fit { color:var(--ok); } .verdict.oom { color:var(--bad); }
+  .barrow { display:flex; align-items:center; gap:10px; margin:7px 0; font-size:13px; }
+  .barrow span:first-child { width:92px; color:var(--muted); }
+  .barrow .track { flex:1; height:12px; background:#081210; border:1px solid var(--line); border-radius:99px; overflow:hidden; }
+  .barrow .fill { height:100%; display:block; }
+  .barrow b { width:72px; text-align:right; font-variant-numeric: tabular-nums; }
+  .summary { margin-top:14px; color:var(--muted); font-size:14px; line-height:1.65; }
+  .summary b { color:var(--ink); }
+  pre { background:#081210; border:1px solid var(--line); border-radius:10px; padding:12px; font-size:12px; color:#a7f3d0; overflow:auto; white-space:pre-wrap; margin-top:10px; }
+  .err { color:var(--bad); font-size:13px; margin-top:8px; } .warn { color:#fbbf24; font-size:13px; margin-top:6px; }
+  footer { margin-top:28px; color:var(--muted); font-size:13px; text-align:center; } a { color:var(--accent); }
+  .toggle { display:flex; gap:8px; margin-top:4px; } .toggle button { flex:1; background:#081210; color:var(--muted); border:1px solid var(--line); border-radius:8px; padding:8px; cursor:pointer; font-size:13px; }
+  .toggle button.active { color:var(--accent); border-color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <span class="badge">NVIDIA · Megatron-style planning</span>
+  <h1>Know it fits <span>before you launch.</span></h1>
+  <p class="sub">TrainSmith estimates weights, gradients, optimizer states and activation memory per GPU, checks parallelism constraints, and generates a launch-ready Megatron-style configuration.</p>
+  <div class="grid">
+    <section class="card">
+      <label>Model</label>
+      <select id="model"></select>
+      <div class="row">
+        <div><label>GPUs</label><input id="gpus" type="number" min="1" max="1024" value="8" /></div>
+        <div><label>GPU type</label><select id="gpu"></select></div>
+      </div>
+      <div class="row">
+        <div><label>Sequence length</label><input id="seq" type="number" min="256" step="256" value="4096" /></div>
+        <div><label>Micro batch</label><input id="micro" type="number" min="1" max="32" value="1" /></div>
+      </div>
+      <div class="row">
+        <div><label>ZeRO stage</label><select id="zero"><option value="0">0 — no sharding</option><option value="1">1 — optimizer</option><option value="2">2 — + grads</option><option value="3">3 — + weights</option></select></div>
+        <div><label>Recompute</label><select id="recompute"><option value="none">none</option><option value="selective">selective</option><option value="full">full</option></select></div>
+      </div>
+      <div class="row">
+        <div><label>Tensor parallel (TP)</label><select id="tp"><option>1</option><option>2</option><option>4</option><option>8</option></select></div>
+        <div><label>Pipeline parallel (PP)</label><select id="pp"><option>1</option><option>2</option><option>4</option><option>8</option></select></div>
+      </div>
+      <div class="toggle"><button id="manual">Manual plan</button><button id="auto">Auto-plan best fit</button></div>
+    </section>
+    <section class="card">
+      <div id="verdict" class="verdict">—</div>
+      <div id="bars"></div>
+      <div id="summary" class="summary"></div>
+      <div id="errors"></div>
+      <pre id="args"></pre>
+    </section>
+  </div>
+  <footer>TrainSmith · MIT · <a href="https://github.com/sbdhkfl/trainsmith">github.com/sbdhkfl/trainsmith</a></footer>
+</main>
+<script>
+const GIB = 1024 ** 3;
+const GPUS = {
+  'a100-40':{label:'A100 40GB',memoryGb:40,bf16Tflops:312}, 'a100-80':{label:'A100 80GB',memoryGb:80,bf16Tflops:312},
+  'h100-80':{label:'H100 80GB',memoryGb:80,bf16Tflops:989}, 'h200-141':{label:'H200 141GB',memoryGb:141,bf16Tflops:989},
+  'b200-192':{label:'B200 192GB',memoryGb:192,bf16Tflops:2250}, 'l40s-48':{label:'L40S 48GB',memoryGb:48,bf16Tflops:362},
+  'rtx4090-24':{label:'RTX 4090 24GB',memoryGb:24,bf16Tflops:165},
+};
+const MODELS = {
+  'llama-3.1-8b':{label:'Llama 3.1 8B',layers:32,hidden:4096,heads:32,kvHeads:8,intermediate:14336,vocab:128256},
+  'llama-3.1-70b':{label:'Llama 3.1 70B',layers:80,hidden:8192,heads:64,kvHeads:8,intermediate:28672,vocab:128256},
+  'llama-3.1-405b':{label:'Llama 3.1 405B',layers:126,hidden:16384,heads:128,kvHeads:8,intermediate:53248,vocab:128256},
+  'qwen2.5-7b':{label:'Qwen2.5 7B',layers:28,hidden:3584,heads:28,kvHeads:4,intermediate:18944,vocab:152064},
+  'gpt3-175b':{label:'GPT-3 175B',layers:96,hidden:12288,heads:96,kvHeads:96,intermediate:49152,vocab:50257},
+};
+const RECOMPUTE = { none:1, selective:0.4, full:0.1 };
+const REC_RANK = { none:0, selective:1, full:2 };
+function params(m){ const attn=m.hidden*m.hidden + 2*m.hidden*(m.hidden*m.kvHeads/m.heads) + m.hidden*m.hidden; const mlp=3*m.hidden*m.intermediate; const norms=2*m.hidden; return Math.round(m.layers*(attn+mlp+norms) + 2*m.vocab*m.hidden + m.hidden); }
+function stateBytes(m, zero, tp, pp, dp){ const per=m.params/(tp*pp); return { w:per*2/(zero===3?dp:1), g:per*2/(zero>=2?dp:1), o:per*12/(zero>=1?dp:1) }; }
+function activation(m, seq, micro, recompute, tp){ const per=seq*micro*m.hidden*(34 + 5*m.heads*seq/m.hidden); return Math.ceil(m.layers*per*RECOMPUTE[recompute]/tp); }
+function plan(cfg){
+  const m=MODELS[cfg.model]; m.params=params(m); const g=GPUS[cfg.gpu];
+  const errors=[];
+  if(cfg.gpus<1||!Number.isInteger(cfg.gpus)) errors.push('gpus must be a positive integer');
+  if(cfg.gpus % (cfg.tp*cfg.pp)!==0) errors.push(`gpus (${cfg.gpus}) must be divisible by tp*pp (${cfg.tp*cfg.pp})`);
+  if(cfg.tp*cfg.pp>cfg.gpus) errors.push('tp*pp exceeds gpus');
+  if(m.heads % cfg.tp!==0) errors.push(`tp (${cfg.tp}) must divide attention heads (${m.heads})`);
+  if(m.layers % cfg.pp!==0) errors.push(`pp (${cfg.pp}) must divide layers (${m.layers})`);
+  const dp = cfg.gpus % (cfg.tp*cfg.pp)===0 ? cfg.gpus/(cfg.tp*cfg.pp) : 1;
+  const st = errors.length ? {w:0,g:0,o:0} : stateBytes(m, cfg.zero, cfg.tp, cfg.pp, dp);
+  const act = errors.length ? 0 : activation(m, cfg.seq, cfg.micro, cfg.recompute, cfg.tp);
+  const overhead = 1.5*GIB;
+  const total = st.w+st.g+st.o+act+overhead;
+  const cap = g.memoryGb*GIB;
+  const fits = errors.length===0 && total<=cap;
+  const tokens = cfg.micro*dp*cfg.seq; const flops = 6*m.params*tokens;
+  const step = flops/(cfg.gpus*g.bf16Tflops*1e12*0.4);
+  return { m, g, errors, dp, dpOk: cfg.gpus%(cfg.tp*cfg.pp)===0, bytes:{w:st.w,g:st.g,o:st.o,act,overhead,total,cap}, fits, tokens, step, toks: tokens/step,
+    args:`--tensor-model-parallel-size ${cfg.tp} --pipeline-model-parallel-size ${cfg.pp} --num-layers ${m.layers} --hidden-size ${m.hidden} --num-attention-heads ${m.heads} --seq-length ${cfg.seq} --micro-batch-size ${cfg.micro} --global-batch-size ${cfg.micro*dp} --train-iters 1000 --bf16${cfg.recompute==='selective'?' --recompute-activations':''}${cfg.recompute==='full'?' --recompute-granularity full':''}${cfg.zero>=1?' --use-distributed-optimizer':''}` };
+}
+function render(cfg, planResult, title){
+  const p = planResult || plan(cfg);
+  const gb = (b) => (b/GIB).toFixed(2);
+  const v = document.getElementById('verdict');
+  v.textContent = p.errors.length ? 'INVALID CONFIG' : p.fits ? 'FITS' : 'DOES NOT FIT';
+  v.className = 'verdict ' + (p.fits ? 'fit' : 'oom');
+  const rows = [['weights',p.bytes.w,'#76b900'],['grads',p.bytes.g,'#a3e635'],['optimizer',p.bytes.o,'#22d3ee'],['activations',p.bytes.act,'#fbbf24'],['overhead',p.bytes.overhead,'#64748b']];
+  document.getElementById('bars').innerHTML = rows.map(([name,val,color])=>`<div class="barrow"><span>${name}</span><div class="track"><i class="fill" style="width:${Math.min(100,val/p.bytes.cap*100)}%;background:${color}"></i></div><b>${gb(val)} GB</b></div>`).join('') + `<div class="barrow"><span>capacity</span><div class="track"><i class="fill" style="width:100%;background:#1f3a32"></i></div><b>${p.g.memoryGb} GB</b></div>`;
+  document.getElementById('summary').innerHTML = `${title?`<b>${title}</b><br>`:''}<b>${p.m.label}</b> · ${(p.m.params/1e9).toFixed(2)}B params · TP=${cfg.tp} PP=${cfg.pp} DP=${p.dp} ZeRO-${cfg.zero} recompute=${cfg.recompute}<br>Total <b>${gb(p.bytes.total)} GB</b> / ${p.g.memoryGb} GB · ${p.fits?`headroom ${gb(p.bytes.cap-p.bytes.total)} GB`:`over by ${gb(p.bytes.total-p.bytes.cap)} GB`} · ~${p.step.toFixed(1)}s/step · ~${Math.round(p.toks).toLocaleString()} tok/s`;
+  document.getElementById('errors').innerHTML = p.errors.map(e=>`<div class="err">${e}</div>`).join('') + (p.errors.length?'':'');
+  document.getElementById('args').textContent = p.errors.length ? '' : p.args;
+}
+function currentCfg(){ return { model:document.getElementById('model').value, gpu:document.getElementById('gpu').value, gpus:Number(document.getElementById('gpus').value), seq:Number(document.getElementById('seq').value), micro:Number(document.getElementById('micro').value), zero:Number(document.getElementById('zero').value), recompute:document.getElementById('recompute').value, tp:Number(document.getElementById('tp').value), pp:Number(document.getElementById('pp').value) }; }
+function doManual(){ const cfg=currentCfg(); render(cfg, null, ''); }
+function doAuto(){
+  const base=currentCfg(); const m=MODELS[base.model]; const g=GPUS[base.gpu];
+  let best=null;
+  const tps=[1,2,4,8].filter(t=>base.gpus%t===0 && m.heads%t===0);
+  const pps=[1,2,4,8].filter(p=>base.gpus%p===0 && m.layers%p===0);
+  for(const tp of tps) for(const pp of pps){ if(base.gpus%(tp*pp)!==0) continue; for(const zero of [0,1,2,3]) for(const recompute of ['none','selective','full']){
+    const cfg={...base,tp,pp,zero,recompute}; const p=plan(cfg); if(p.errors.length||!p.fits) continue;
+    const rank=REC_RANK[recompute]*10+zero*3+(pp>1?2:0)+tp/16;
+    if(!best||rank<best.rank) best={rank,cfg,p};
+  }}
+  if(best){ document.getElementById('tp').value=best.cfg.tp; document.getElementById('pp').value=best.cfg.pp; document.getElementById('zero').value=best.cfg.zero; document.getElementById('recompute').value=best.cfg.recompute; render(best.cfg,best.p,'Best fitting config found'); }
+  else render(base, plan({...base,zero:3,recompute:'full'}), 'No fitting config in search space — closest attempt (ZeRO-3, full recompute)');
+}
+const ms=document.getElementById('model'), gs=document.getElementById('gpu');
+for(const [k,v] of Object.entries(MODELS)) ms.add(new Option(v.label,k));
+for(const [k,v] of Object.entries(GPUS)) gs.add(new Option(v.label,k));
+ms.value='llama-3.1-8b'; gs.value='h100-80';
+document.getElementById('manual').onclick=doManual; document.getElementById('auto').onclick=doAuto;
+window.addEventListener('load',doManual);
+doManual();
+</script>
+</body>
+</html>
